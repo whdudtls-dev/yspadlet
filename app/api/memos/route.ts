@@ -1,8 +1,28 @@
 import { NextResponse } from "next/server";
 import { getSupabaseServerAnon } from "@/lib/supabaseAdmin";
+import { createLocalMemo, hasLocalStorage } from "@/lib/localStorage";
 import { hashPassword, isFourDigitPassword } from "@/lib/password";
 
 export const runtime = "nodejs";
+
+export async function GET() {
+  try {
+    if (typeof window === "undefined" && !process.env.NEXT_PUBLIC_SUPABASE_URL) {
+      return NextResponse.json({ memos: [] }, { status: 200 });
+    }
+
+    const supabase = getSupabaseServerAnon();
+    const { data, error } = await supabase
+      .from("memos")
+      .select("id,title,content,created_at")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+    return NextResponse.json({ memos: data ?? [] }, { status: 200 });
+  } catch {
+    return NextResponse.json({ memos: [] }, { status: 200 });
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -30,15 +50,29 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await hashPassword(body.password);
-    const supabase = getSupabaseServerAnon();
-    const { data, error } = await supabase
-      .from("memos")
-      .insert({ title, content, password_hash: passwordHash })
-      .select("id,title,content,created_at")
-      .single();
 
-    if (error) throw error;
-    return NextResponse.json({ memo: data }, { status: 201 });
+    if (typeof window === "undefined" && !process.env.NEXT_PUBLIC_SUPABASE_URL) {
+      const localMemo = createLocalMemo({ title, content, passwordHash });
+      return NextResponse.json({ memo: localMemo }, { status: 201 });
+    }
+
+    try {
+      const supabase = getSupabaseServerAnon();
+      const { data, error } = await supabase
+        .from("memos")
+        .insert({ title, content, password_hash: passwordHash })
+        .select("id,title,content,created_at")
+        .single();
+
+      if (error) throw error;
+      return NextResponse.json({ memo: data }, { status: 201 });
+    } catch {
+      if (hasLocalStorage()) {
+        const localMemo = createLocalMemo({ title, content, passwordHash });
+        return NextResponse.json({ memo: localMemo }, { status: 201 });
+      }
+      throw new Error("메모를 저장하지 못했습니다.");
+    }
   } catch (error) {
     console.error("POST /api/memos", error);
     return NextResponse.json(
